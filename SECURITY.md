@@ -12,6 +12,8 @@ The current storefront is a development/preview environment. Run security and ch
 
 ## Before applying this change to a deployed environment
 
+The temporary `ADMIN_DIRECT_DEMO_ENTRY=1` option makes `/admin` an entry point to sign-in on `rc-catalog-preview.vercel.app` only. Authentication and login rate limits still apply. Do not set it for the real production deployment.
+
 The temporary `vercel.json` Git deployment hold prevents pushes to `main` from automatically deploying this migration-dependent change. It does not change the active deployment. Remove the hold only after the target environments have the migration and secrets and the development smoke tests pass.
 
 1. Back up the database and confirm the intended environment. Apply the additive security migration on the target database before deploying the code. It adds the admin session version and rate-limit table. A fresh database needs the project's baseline/bootstrap process first; do not use the catalogue seed on an existing database.

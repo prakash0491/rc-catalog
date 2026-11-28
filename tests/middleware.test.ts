@@ -49,6 +49,25 @@ describe('page access control', () => {
     expect(entry).toMatchObject({ httpOnly: true, secure: true, sameSite: 'strict' });
     expect((await middleware(new NextRequest(base + '/admin/login', { headers: { cookie: 'garage_entry=' + entry?.value } }))).status).toBe(200);
   });
+  it('makes /admin a sign-in entry only on the opted-in demo hostname', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ADMIN_ENTRY_TOKEN', 'entrance-test-only-12345678901234567890');
+    const demo = 'https://rc-catalog-preview.vercel.app';
+    const outside = 'https://rc-catalog-dev.vercel.app';
+    vi.stubEnv('ADMIN_DIRECT_DEMO_ENTRY', undefined);
+    expect((await middleware(new NextRequest(demo + '/admin'))).status).toBe(404);
+    vi.stubEnv('ADMIN_DIRECT_DEMO_ENTRY', '1');
+    const entryResponse = await middleware(new NextRequest(demo + '/admin'));
+    expect(entryResponse.status).toBe(307);
+    expect(entryResponse.headers.get('location')).toBe(demo + '/admin/login');
+    const cookie = 'garage_entry=' + entryResponse.cookies.get('garage_entry')?.value;
+    expect((await middleware(new NextRequest(demo + '/admin/login', { headers: { cookie } }))).status).toBe(200);
+    const protectedPage = await middleware(new NextRequest(demo + '/admin/products', { headers: { cookie } }));
+    expect(protectedPage.headers.get('location')).toBe(demo + '/admin/login?next=%2Fadmin%2Fproducts');
+    expect((await middleware(new NextRequest(demo + '/admin/products'))).status).toBe(404);
+    expect((await middleware(new NextRequest(outside + '/admin', { headers: { cookie } }))).status).toBe(404);
+    expect((await middleware(new NextRequest(demo + '/admin/api/login', { method: 'POST', headers: { cookie, origin: outside } }))).status).toBe(403);
+  });
   it('allows an authenticated admin', async () => {
     const token = await signAdminSession({ id: 'admin', email: 'admin@example.com', name: 'Admin' });
     expect((await middleware(new NextRequest('http://localhost/admin/products', { headers: { cookie: `${ADMIN_AUTH_COOKIE}=${token}` } }))).status).toBe(200);
