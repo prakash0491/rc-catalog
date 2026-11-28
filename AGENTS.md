@@ -25,11 +25,10 @@ live storefront deliberately disables them (see §4.3). Do not re-enable them by
 
 | Target | URL | Status |
 | --- | --- | --- |
-| Vercel (current) | `https://rc-catalog-preview.vercel.app` | **Working** — production deployment |
-| Cloudflare Workers (legacy) | `https://rc-catalog-preview.rc-catalog.workers.dev` | Blocked — see §8 |
+| Vercel Hobby (dev) | `https://rc-catalog-dev.vercel.app` | Sign-in protected alias to the current dev build |
 
 Vercel project: `prakashs-projects-ac14c3f3/rc-catalog-preview`
-(`projectId prj_AbyUifpnHe57yUHx1nPFxChOHeVA`). Production branch is `main`.
+(`projectId prj_AbyUifpnHe57yUHx1nPFxChOHeVA`). Git production branch is `main`, but automatic deployment is paused. This project and its alias are for development, not real orders.
 
 > The preview database and every preview credential are **temporary**. Create a fresh production
 > database and rotate all secrets before going live. Never commit `.env*` files.
@@ -48,8 +47,8 @@ Vercel project: `prakashs-projects-ac14c3f3/rc-catalog-preview`
 | Payments | Razorpay **test mode only** (enforced in code) |
 | Media | Cloudinary (server-side uploads; 4 MiB, JPEG/PNG/WebP/GIF) |
 | Validation | Zod 4, shared by API routes and forms |
-| Tests | Vitest 4 + Testing Library (19 files, 223 tests) |
-| Hosting | Vercel (primary) and OpenNext + Cloudflare Workers (secondary) |
+| Tests | Vitest 4 + Testing Library (20 files, 245 tests) |
+| Hosting | Vercel only |
 
 ---
 
@@ -71,10 +70,6 @@ prisma/                  schema.prisma, seed.ts, migrations/
 scripts/                 Catalog import tooling (Cloudinary + product creation)
 tests/                   Vitest suites; Prisma/session boundaries are mocked
 src/middleware.ts        Edge route protection + legacy API blocking
-worker.mjs               Cloudflare Worker entry (OpenNext wrapper + DB scope + rate limits)
-worker-rate-limit.mjs    Workers rate-limit bindings for login/checkout
-wrangler.jsonc           Workers config (name, assets, rate limits, self-reference)
-open-next.config.ts      OpenNext Cloudflare adapter config
 ```
 
 ### Request flow
@@ -107,15 +102,11 @@ Helpers live in `src/lib/api-utils.ts`. Use them instead of ad-hoc JSON.
 
 - Hostname ends in `.neon.tech` → `PrismaNeon` driver adapter (HTTP/WebSocket friendly).
 - Otherwise → `PrismaPg` adapter (normal Node Postgres).
-- On Cloudflare, `worker.mjs` creates a `globalThis.rcDatabaseScope` `AsyncLocalStorage` and runs
-  each request inside it. The proxy stores the client in that scope, so **sockets never leak
-  between requests** and streaming responses can disconnect the client after the body flushes.
-- In plain Node/Vercel, the scope is absent and a single module-level client is reused.
+- The Node/Vercel runtime reuses one module-level client.
 
 Consequences for agents:
 
 - Never import `PrismaClient` directly in app code; import `{ prisma }` from `@/lib/prisma`.
-- Never hold a `prisma` client reference across requests on Workers.
 - Run `npm run db:generate` after any `schema.prisma` change or dependency install, or TypeScript
   will report bogus Prisma type errors.
 
@@ -310,34 +301,15 @@ Rules:
 The project is already linked (`.vercel/project.json`).
 
 ```bash
-npx vercel@latest deploy --prod --yes
+npx vercel@latest deploy --prod --skip-domain --yes
 ```
 
+- Confirm the dev-only database and apply the release checks before staging. Do not promote the new build or move the dev alias until smoke tests pass.
 - Framework preset: Next.js · Node 26.x · build `npm run build` (= `next build --turbopack`).
 - Set env vars with `vercel env add <NAME> production`; they must exist **before** the build
   because `NEXT_PUBLIC_SITE_URL` is baked in.
-- `/api/checkout/quote`, products, admin, guest cart and signed webhooks are verified working on
-  this target.
-- Vercel does **not** run `worker.mjs` or the Workers rate-limit bindings. The primary app uses PostgreSQL-backed limits for admin authentication, cart writes and checkout. Review [SECURITY.md](./SECURITY.md) for migration and environment requirements.
+- Test catalogue, PIN quotes, admin access, cart and signed payment webhooks before moving the dev alias. The app uses PostgreSQL-backed limits; see [SECURITY.md](./SECURITY.md).
 
-### 6.5 Deploying to Cloudflare Workers (secondary target)
-
-Only useful after the account is on Workers **Paid** (see §8).
-
-```bash
-# Never use bare `npx` here: it can block on an install prompt in non-interactive shells.
-.\node_modules\.bin\opennextjs-cloudflare.cmd build
-.\node_modules\.bin\wrangler.cmd deploy
-```
-
-- `wrangler.jsonc` binds `ASSETS`, `WORKER_SELF_REFERENCE`, `ADMIN_RATE_LIMIT` (5/min) and
-  `CHECKOUT_RATE_LIMIT` (30/min).
-- `worker.mjs` wraps the OpenNext output, applies rate limits, and scopes Prisma sockets per
-  request; it re-exports Durable Object handlers from `.open-next/worker.js`.
-- Secrets live in Cloudflare, not in the repo. `.env.preview` was uploaded with
-  `wrangler secret bulk`; `DATABASE_URL_DIRECT` is intentionally not uploaded.
-- Requires `next build` to emit standalone output, which OpenNext does when it drives the build
-  itself — `--skipBuild` fails on a plain `next build`.
 
 ---
 
@@ -362,11 +334,7 @@ Only useful after the account is on Workers **Paid** (see §8).
 
 ## 8. Known state, gotchas and next steps
 
-1. **Cloudflare Free plan CPU wall.** On Workers Free, the request CPU ceiling is ~10 ms.
-   `wrangler tail` showed `outcome: exceededCpu`, `cpuTime: 10` for `/`, `/products`,
-   `/api/products`, `/login` and `/admin/login`; only the in-memory PIN lookup (~8 ms) survived.
-   Static assets were fine. This is a plan limit, not a code bug. Either upgrade to Workers Paid
-   or stay on Vercel.
+1. **Deployment gate.** Only Vercel hosts the development preview. Main auto-deploy stays paused until the security migration and staging checks in [SECURITY.md](./SECURITY.md) are complete.
 2. **Preview data is demo data.** 32 published products are live; the 30 that had price `0` were
    backfilled to ₹1,499 with 25 units. Two products kept their original ₹100. Replace with real
    prices and stock before launch.
@@ -404,7 +372,7 @@ Only useful after the account is on Workers **Paid** (see §8).
 | `npm start` | Serve the production build |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint |
-| `npm test` | Vitest once (`223` tests) |
+| `npm test` | Vitest once (`245` tests) |
 | `npm run test:watch` | Vitest watch |
 | `npm run test:coverage` | Coverage report |
 | `npm run db:generate` | Prisma client generation |
@@ -413,10 +381,7 @@ Only useful after the account is on Workers **Paid** (see §8).
 | `npm run db:deploy` | Apply committed migrations |
 | `npm run db:seed` | Seed catalogue + optional admin |
 | `npx tsx scripts/import-assets.ts` | Import `/assets` images into the catalogue (needs Cloudinary + DB) |
-| `npx vercel@latest deploy --prod --yes` | Deploy the preview to Vercel |
-| `.\node_modules\.bin\opennextjs-cloudflare.cmd build` | Build for Cloudflare (Paid plan) |
-| `.\node_modules\.bin\wrangler.cmd deploy` | Deploy the Worker |
-| `.\node_modules\.bin\wrangler.cmd tail --format json` | Inspect Worker CPU/outcome (debugging) |
+| `npx vercel@latest deploy --prod --skip-domain --yes` | Stage a new dev deployment without changing aliases |
 
 Windows note: use `npm.cmd` / `npx.cmd` in PowerShell 5.1, and prefer the local
 `node_modules\.bin\*` wrappers over `npx` for long-running CLIs.
