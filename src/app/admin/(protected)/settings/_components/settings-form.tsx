@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { Alert, Input, Textarea } from '@/components/ui';
+import { Alert, Input, Textarea, Toast } from '@/components/ui';
 
 type SettingsFormValues = {
   deliveryRates: string;
@@ -24,12 +24,12 @@ type SettingsFormValues = {
 export function SettingsForm({ initialValues }: { initialValues: SettingsFormValues }) {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<'saved' | 'error' | null>(null);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsSubmitting(true);
-    setMessage(null);
+    setNotice(null);
 
     try {
       const response = await fetch('/api/admin/settings', {
@@ -37,14 +37,12 @@ export function SettingsForm({ initialValues }: { initialValues: SettingsFormVal
         body: new FormData(event.currentTarget),
       });
 
-      if (!response.ok) {
-        throw new Error('Unable to save settings.');
-      }
+      if (!response.ok || (await response.json())?.success !== true) throw new Error('Settings save failed');
 
-      setMessage('Settings saved.');
+      setNotice('saved');
       router.refresh();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Unable to save settings.');
+    } catch {
+      setNotice('error');
     } finally {
       setIsSubmitting(false);
     }
@@ -52,8 +50,6 @@ export function SettingsForm({ initialValues }: { initialValues: SettingsFormVal
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 rounded-[2rem] border border-slate-200 bg-white p-6 shadow-sm">
-      {message ? <Alert tone={message === 'Settings saved.' ? 'success' : 'error'}>{message}</Alert> : null}
-
       <label className="block">Delivery PIN codes and charges in rupees (one per line, e.g. 560001 49)
         <Textarea name="deliveryRates" defaultValue={initialValues.deliveryRates} />
       </label>
@@ -111,6 +107,20 @@ export function SettingsForm({ initialValues }: { initialValues: SettingsFormVal
       <button type="submit" disabled={isSubmitting} className="rounded-2xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60">
         {isSubmitting ? 'Saving...' : 'Save settings'}
       </button>
+      {notice ? (
+        <div className="fixed inset-x-4 bottom-4 z-50 flex max-w-sm items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-xl sm:left-auto sm:right-6 sm:bottom-6">
+          {notice === 'saved' ? (
+            <Toast title="Settings saved." className="min-w-0 flex-1 border-0 bg-emerald-50 shadow-none">
+              Your changes have been applied.
+            </Toast>
+          ) : (
+            <Alert tone="error" role="alert" className="flex-1">Unable to save settings. Please try again.</Alert>
+          )}
+          <button type="button" onClick={() => setNotice(null)} className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+            Dismiss
+          </button>
+        </div>
+      ) : null}
     </form>
   );
 }
