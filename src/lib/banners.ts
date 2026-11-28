@@ -2,7 +2,7 @@ import { Banner, Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { prisma } from '@/lib/prisma';
-import { isSafeWebLink } from '@/lib/safe-url';
+import { isSafeImageSource, isSafeWebLink } from '@/lib/safe-url';
 
 export const ADMIN_BANNERS_PAGE_SIZE = 10;
 
@@ -31,7 +31,7 @@ export type PublicHeroBanner = {
 export const bannerFormSchema = z.object({
   title: z.string().trim().min(2, 'Title is required.').max(160, 'Title must be 160 characters or fewer.'),
   subtitle: z.string().trim().optional().default(''),
-  image: z.string().trim().url('Upload a Cloudinary image before saving.'),
+  image: z.string().trim().refine(isSafeImageSource, 'Upload a Cloudinary image before saving.'),
   buttonText: z.string().trim().max(80, 'Button text must be 80 characters or fewer.').optional().default(''),
   buttonUrl: z
     .string()
@@ -88,9 +88,9 @@ export function serializeAdminBanner(banner: Banner): AdminBanner {
     id: banner.id,
     title: banner.title,
     subtitle: banner.subtitle,
-    image: banner.image,
+    image: isSafeImageSource(banner.image) ? banner.image : '/images/placeholder.svg',
     buttonText: banner.buttonText,
-    buttonUrl: banner.buttonUrl,
+    buttonUrl: banner.buttonUrl && isSafeWebLink(banner.buttonUrl) ? banner.buttonUrl : null,
     priority: banner.priority,
     isActive: banner.isActive,
     createdAt: banner.createdAt.toISOString(),
@@ -103,9 +103,9 @@ export function serializePublicHeroBanner(banner: Banner): PublicHeroBanner {
     id: banner.id,
     title: banner.title,
     subtitle: banner.subtitle,
-    image: banner.image,
+    image: isSafeImageSource(banner.image) ? banner.image : '/images/placeholder.svg',
     buttonText: banner.buttonText,
-    buttonUrl: banner.buttonUrl,
+    buttonUrl: banner.buttonUrl && isSafeWebLink(banner.buttonUrl) ? banner.buttonUrl : null,
   };
 }
 

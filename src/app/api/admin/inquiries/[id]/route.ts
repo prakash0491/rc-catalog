@@ -1,9 +1,10 @@
 import { InquiryStatus } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
+import { badRequestBodyResponse, readBoundedJson } from '@/lib/security/body';
 import { z } from 'zod';
 
 import { buildApiError, buildApiSuccess } from '@/lib/api-utils';
-import { ADMIN_AUTH_COOKIE, verifyAdminSession } from '@/lib/auth/server';
+import { ADMIN_AUTH_COOKIE, getAdminSessionFromToken } from '@/lib/auth/server';
 import { updateInquiryStatus } from '@/lib/admin-inquiries';
 
 const statusSchema = z.object({
@@ -17,7 +18,7 @@ async function requireAdminSession(request: NextRequest) {
     return null;
   }
 
-  return verifyAdminSession(token);
+  return getAdminSessionFromToken(token);
 }
 
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -29,11 +30,13 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     }
 
     const { id } = await context.params;
-    const input = statusSchema.parse(await request.json());
+    const input = statusSchema.parse(await readBoundedJson(request, 32 * 1024));
     const inquiry = await updateInquiryStatus(id, input.status);
 
     return NextResponse.json(buildApiSuccess(inquiry));
   } catch (error) {
+    const bodyError = badRequestBodyResponse(error);
+    if (bodyError) return bodyError;
     if (error instanceof z.ZodError) {
       return NextResponse.json(buildApiError('Invalid inquiry status.', 'INVALID_INPUT'), { status: 400 });
     }

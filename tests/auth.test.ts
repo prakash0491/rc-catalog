@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('session authentication', () => {
   it('round-trips admin sessions', async () => {
-    expect(await verifyAdminSession(await signAdminSession(session))).toEqual(session);
+    expect(await verifyAdminSession(await signAdminSession(session))).toEqual({ ...session, sessionVersion: 0 });
   });
   it('round-trips customer sessions', async () => {
     expect(await verifyCustomerSession(await signCustomerSession(session))).toEqual(session);
@@ -25,7 +25,7 @@ describe('session authentication', () => {
     expect(await verifyAdminSession('not.a.token')).toBeNull();
   });
   it('rejects expired tokens', async () => {
-    const token = await new SignJWT({ email: session.email }).setProtectedHeader({ alg: 'HS256' }).setSubject('user').setExpirationTime(0).sign(new TextEncoder().encode('admin-test-secret-long-enough'));
+    const token = await new SignJWT({ email: session.email, sv: 0 }).setProtectedHeader({ alg: 'HS256' }).setSubject('user').setAudience('rc-admin').setIssuedAt(0).setExpirationTime(1).sign(new TextEncoder().encode('admin-test-secret-long-enough'));
     expect(await verifyAdminSession(token)).toBeNull();
   });
   it('fails closed without a production secret', async () => {
@@ -40,7 +40,15 @@ describe('session authentication', () => {
     vi.stubEnv('ADMIN_JWT_SECRET', '');
     await expect(signAdminSession(session)).rejects.toThrow('must be configured');
   });
-  it('separates admin and customer tokens even when AUTH_SECRET is shared', async () => {
+  it('rejects reused or short production admin keys', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ADMIN_JWT_SECRET', 'short');
+    await expect(signAdminSession(session)).rejects.toThrow('must be configured');
+    vi.stubEnv('ADMIN_JWT_SECRET', 'x'.repeat(40));
+    vi.stubEnv('CUSTOMER_JWT_SECRET', 'x'.repeat(40));
+    await expect(signAdminSession(session)).rejects.toThrow('must be configured');
+  });
+  it('separates admin and customer tokens in development', async () => {
     vi.stubEnv('ADMIN_JWT_SECRET', undefined);
     vi.stubEnv('CUSTOMER_JWT_SECRET', undefined);
     vi.stubEnv('AUTH_SECRET', 'a-shared-secret-for-tests-only');

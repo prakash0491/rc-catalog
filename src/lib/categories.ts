@@ -2,6 +2,7 @@ import { Prisma, ProductStatus } from '@prisma/client';
 import { z } from 'zod';
 
 import { prisma } from '@/lib/prisma';
+import { isSafeImageSource } from '@/lib/safe-url';
 
 /**
  * A product is part of the public/live catalog only when it is active,
@@ -41,7 +42,7 @@ export const categoryFormSchema = z.object({
   image: z
     .string()
     .trim()
-    .refine((value) => !value || value.startsWith('/') || z.string().url().safeParse(value).success, 'Image URL must be valid.')
+    .refine((value) => !value || isSafeImageSource(value), 'Image URL must be valid.')
     .optional()
     .or(z.literal(''))
     .default(''),

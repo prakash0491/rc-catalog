@@ -44,7 +44,7 @@ describe('payment verification', () => {
     await expect(verifyCheckoutPayment(params)).rejects.toThrow('VERIFICATION_FAILED');
   });
   it('records an amount mismatch as captured funds needing a refund', async () => {
-    gateway.fetchRazorpayPayment.mockResolvedValue({ order_id: 'rp-order', amount: 999, currency: 'INR', status: 'captured' });
+    gateway.fetchRazorpayPayment.mockResolvedValue({ id: 'rp-payment', order_id: 'rp-order', amount: 999, currency: 'INR', status: 'captured' });
     await expect(verifyCheckoutPayment(params)).rejects.toThrow('AMOUNT_MISMATCH');
     expect(db.payment.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'PAID' }) }));
     expect(db.order.updateMany).toHaveBeenCalledWith({
@@ -58,7 +58,15 @@ describe('payment verification', () => {
   });
   it('preserves idempotency when a concurrent webhook wins', async () => {
     db.$transaction.mockResolvedValue({ alreadyProcessed: true });
+    db.payment.findUnique.mockResolvedValueOnce({ id: 'payment', orderId: 'order', status: 'PENDING', order: { guestSessionId: 'customer', total: new Prisma.Decimal(10), currency: 'INR' } });
+    db.payment.findUnique.mockResolvedValueOnce({ status: 'PAID', providerPaymentId: 'rp-payment', order: { status: 'PAID' } });
     await expect(verifyCheckoutPayment(params)).resolves.toEqual({ orderId: 'order', alreadyProcessed: true });
+  });
+  it('does not acknowledge a stale payment callback after a concurrent refund-required decision', async () => {
+    db.$transaction.mockResolvedValue({ alreadyProcessed: true });
+    db.payment.findUnique.mockResolvedValueOnce({ id: 'payment', orderId: 'order', status: 'PENDING', order: { guestSessionId: 'customer', total: new Prisma.Decimal(10), currency: 'INR' } });
+    db.payment.findUnique.mockResolvedValueOnce({ status: 'PAID', providerPaymentId: 'rp-payment', order: { status: 'REFUND_REQUIRED' } });
+    await expect(verifyCheckoutPayment(params)).rejects.toThrow('REFUND_REQUIRED');
   });
   it('records captured funds for refund when inventory cannot be reserved', async () => {
     db.$transaction.mockRejectedValueOnce(new Error('STOCK_CONFLICT'));

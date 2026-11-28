@@ -3,7 +3,9 @@ import 'server-only';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 
-import { ADMIN_AUTH_COOKIE, ADMIN_HOME_PATH } from './constants';
+import { prisma } from '@/lib/prisma';
+import { isSafeWebLink } from '@/lib/safe-url';
+import { ADMIN_AUTH_COOKIE, ADMIN_HOME_PATH, ADMIN_SESSION_TTL_SECONDS } from './constants';
 import { signAdminSession, verifyAdminSession } from './jwt';
 import type { AdminSession } from './types';
 
@@ -13,16 +15,14 @@ function getCookieOptions() {
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax' as const,
     path: '/',
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: ADMIN_SESSION_TTL_SECONDS,
   };
 }
 
 export function getSafeAdminRedirectPath(nextPath?: string | null) {
-  if (!nextPath || (nextPath !== '/admin' && !nextPath.startsWith('/admin/'))) {
-    return ADMIN_HOME_PATH;
-  }
-
-  return nextPath;
+  if (!nextPath?.startsWith('/') || !isSafeWebLink(nextPath)) return ADMIN_HOME_PATH;
+  const { pathname, search } = new URL(nextPath, 'https://local.invalid');
+  return pathname === '/admin' || pathname.startsWith('/admin/') ? pathname + search : ADMIN_HOME_PATH;
 }
 
 export function getAdminTokenFromCookieStore(cookieStore: { get: (name: string) => { value: string } | undefined }) {
@@ -37,7 +37,7 @@ export async function getAdminSessionFromCookieStore(cookieStore?: Awaited<Retur
     return null;
   }
 
-  return verifyAdminSession(token);
+  return getAdminSessionFromToken(token);
 }
 
 export async function getAdminSessionFromToken(token?: string | null) {
@@ -45,7 +45,10 @@ export async function getAdminSessionFromToken(token?: string | null) {
     return null;
   }
 
-  return verifyAdminSession(token);
+  const session = await verifyAdminSession(token);
+  if (!session) return null;
+  const account = await prisma.admin.findUnique({ where: { id: session.id }, select: { sessionVersion: true } });
+  return account && account.sessionVersion === session.sessionVersion ? session : null;
 }
 
 export function setAdminSessionCookie(response: NextResponse, token: string) {

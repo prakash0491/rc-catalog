@@ -1,13 +1,19 @@
 import 'server-only';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { readBoundedBody, RequestBodyTooLarge } from '@/lib/security/body';
 
 import { handleRazorpayWebhookEvent, type RazorpayWebhookPayload } from '@/lib/orders';
 import { RazorpayConfigError, verifyRazorpayWebhookSignature } from '@/lib/razorpay';
 
 export async function POST(request: NextRequest) {
   // The raw body must be used for HMAC signature verification.
-  const rawBody = await request.text();
+  let rawBody: Uint8Array;
+  try {
+    rawBody = await readBoundedBody(request, 128 * 1024);
+  } catch (error) {
+    return NextResponse.json({ success: false }, { status: error instanceof RequestBodyTooLarge ? 413 : 400 });
+  }
 
   let signature: string | null = null;
   const signatureHeader = request.headers.get('x-razorpay-signature');
@@ -26,7 +32,8 @@ export async function POST(request: NextRequest) {
     let payload: RazorpayWebhookPayload;
 
     try {
-      payload = JSON.parse(rawBody) as RazorpayWebhookPayload;
+      payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBody)) as RazorpayWebhookPayload;
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Invalid webhook body');
     } catch {
       return NextResponse.json({ success: false }, { status: 400 });
     }
@@ -36,11 +43,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true });
   } catch (error) {
     if (error instanceof RazorpayConfigError) {
-      console.error('Razorpay webhook config error:', error.message);
+      console.error('Razorpay webhook configuration unavailable');
       return NextResponse.json({ success: false }, { status: 503 });
     }
 
-    console.error('Razorpay webhook error:', error);
+    console.error('Razorpay webhook failed');
     return NextResponse.json({ success: false }, { status: 500 });
   }
 }

@@ -87,7 +87,7 @@ export function verifyRazorpayPaymentSignature(params: {
 
 // Verifies the Razorpay webhook signature: HMAC-SHA256 of the raw request
 // body signed with the webhook secret.
-export function verifyRazorpayWebhookSignature(rawBody: string, signature: string | null): boolean {
+export function verifyRazorpayWebhookSignature(rawBody: string | Uint8Array, signature: string | null): boolean {
   const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
 
   if (!webhookSecret) {

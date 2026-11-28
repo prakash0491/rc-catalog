@@ -2,13 +2,14 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { prisma } from '@/lib/prisma';
+import { isSafeImageSource } from '@/lib/safe-url';
 
 export const ADMIN_OFFERS_PAGE_SIZE = 10;
 
 export const offerFormSchema = z.object({
   title: z.string().trim().min(2, 'Title is required.').max(160),
   description: z.string().trim().optional().default(''),
-  image: z.string().trim().optional().default(''),
+  image: z.string().trim().refine(value => !value || isSafeImageSource(value), 'Use a Cloudinary or local image.').optional().default(''),
   priority: z.coerce.number().int().min(0).optional().default(0),
   isActive: z.coerce.boolean().optional().default(true),
 });

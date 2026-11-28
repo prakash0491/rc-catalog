@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { buildApiError, buildApiSuccess } from '@/lib/api-utils';
-import { ADMIN_AUTH_COOKIE, verifyAdminSession } from '@/lib/auth/server';
+import { ADMIN_AUTH_COOKIE, getAdminSessionFromToken } from '@/lib/auth/server';
 import { deleteOffer } from '@/lib/offers';
 
 async function requireAdminSession(request: NextRequest) {
@@ -11,7 +11,7 @@ async function requireAdminSession(request: NextRequest) {
     return null;
   }
 
-  return verifyAdminSession(token);
+  return getAdminSessionFromToken(token);
 }
 
 export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {

@@ -9,6 +9,14 @@ export function isSafeWebLink(value: string): boolean {
   }
 }
 
+export function isSafeImageSource(value: string) {
+  if (!isSafeWebLink(value) || value.length > 2048) return false;
+  const url = new URL(value, 'https://local.invalid');
+  if (value.startsWith('/')) return url.pathname.startsWith('/images/');
+  return url.protocol === 'https:' && url.hostname === 'res.cloudinary.com'
+    && !url.username && !url.password && !url.port;
+}
+
 export function getSafeCustomerRedirectPath(value: string | null | undefined): string {
   return value?.startsWith('/') && isSafeWebLink(value) ? value : '/account';
 }

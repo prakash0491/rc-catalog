@@ -6,7 +6,7 @@ import { GUEST_CART_COOKIE } from '@/lib/auth/customer-constants';
 export async function getGuestSessionId(): Promise<string | null> {
   const cookieStore = await cookies();
   const existing = cookieStore.get(GUEST_CART_COOKIE)?.value;
-  return existing ?? null;
+  return existing && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(existing) ? existing : null;
 }
 
 export function setGuestSessionCookie(response: NextResponse, sessionId: string) {

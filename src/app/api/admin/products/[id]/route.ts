@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { badRequestBodyResponse, readBoundedForm } from '@/lib/security/body';
 import { z } from 'zod';
 
 import { buildApiError, buildApiSuccess, formatZodErrorMessage } from '@/lib/api-utils';
-import { ADMIN_AUTH_COOKIE, verifyAdminSession } from '@/lib/auth/server';
+import { ADMIN_AUTH_COOKIE, getAdminSessionFromToken } from '@/lib/auth/server';
 import {
   buildProductFormInput,
   duplicateAdminProduct,
@@ -22,7 +23,7 @@ async function requireAdminSession(request: NextRequest) {
     return null;
   }
 
-  return verifyAdminSession(token);
+  return getAdminSessionFromToken(token);
 }
 
 async function getValidatedProduct(id: string) {
@@ -65,7 +66,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     }
 
     const { id } = await context.params;
-    const formData = await request.formData();
+    const formData = await readBoundedForm(request, 256 * 1024);
     const input = buildProductFormInput(formData);
     const updatedProduct = await updateAdminProduct(id, input);
 
@@ -75,6 +76,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
 
     return NextResponse.json(buildApiSuccess(updatedProduct));
   } catch (error) {
+    const bodyError = badRequestBodyResponse(error);
+    if (bodyError) return bodyError;
     if (error instanceof z.ZodError) {
       return NextResponse.json(buildApiError(formatZodErrorMessage(error), 'INVALID_INPUT'), { status: 400 });
     }

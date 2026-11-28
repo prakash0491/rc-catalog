@@ -10,7 +10,7 @@ import { hashCustomerPassword, verifyCustomerPassword } from '@/lib/auth/custome
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv('NODE_ENV', 'production');
-  vi.stubEnv('ADMIN_JWT_SECRET', 'admin-tests-secret');
+  vi.stubEnv('ADMIN_JWT_SECRET', 'admin-tests-secret-only-for-unit-tests-000');
   vi.stubEnv('CUSTOMER_JWT_SECRET', 'customer-tests-secret');
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -29,8 +29,9 @@ describe('session cookies', () => {
     expect(await getCustomerSession()).toBeNull();
   });
   it('reuses existing guest sessions', async () => {
-    cookieStore.get.mockReturnValue({ value: 'guest-id' });
-    expect(await getOrCreateGuestSessionId()).toEqual({ guestSessionId: 'guest-id', isNew: false });
+    const id = crypto.randomUUID();
+    cookieStore.get.mockReturnValue({ value: id });
+    expect(await getOrCreateGuestSessionId()).toEqual({ guestSessionId: id, isNew: false });
   });
   it('creates opaque guest IDs and secure cookies', async () => {
     const session = await getOrCreateGuestSessionId();

@@ -1,6 +1,8 @@
 import 'server-only';
 
 import { NextResponse } from 'next/server';
+import { consumeRateLimit } from '@/lib/security/rate-limit';
+import { readBoundedJson, RequestBodyTooLarge } from '@/lib/security/body';
 import { z } from 'zod';
 
 import { buildApiError, buildApiSuccess } from '@/lib/api-utils';
@@ -9,20 +11,25 @@ import { verifyCheckoutPayment } from '@/lib/orders';
 import { RazorpayConfigError } from '@/lib/razorpay';
 
 const verifySchema = z.object({
-  razorpayOrderId: z.string().min(1),
-  razorpayPaymentId: z.string().min(1),
-  razorpaySignature: z.string().min(1),
+  razorpayOrderId: z.string().min(1).max(128),
+  razorpayPaymentId: z.string().min(1).max(128),
+  razorpaySignature: z.string().min(1).max(128),
 });
 
 export async function POST(request: Request) {
   try {
+    const limited = await consumeRateLimit('checkout-verify', request.headers);
+    if (limited) return limited;
     const session = await getGuestSessionId();
 
     if (!session) {
       return NextResponse.json(buildApiError('Authentication required.', 'UNAUTHORIZED'), { status: 401 });
     }
 
-    const body = await request.json().catch(() => ({}));
+    const body = await readBoundedJson(request, 8192).catch(error => {
+      if (error instanceof RequestBodyTooLarge) throw error;
+      return null;
+    });
     const parsed = verifySchema.safeParse(body);
 
     if (!parsed.success) {
@@ -41,6 +48,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(buildApiSuccess(result));
   } catch (error: unknown) {
+    if (error instanceof RequestBodyTooLarge) return NextResponse.json(buildApiError('Request is too large.', 'REQUEST_TOO_LARGE'), { status: 413 });
     if (error instanceof Error) {
       if (error.message === 'ORDER_NOT_FOUND') {
         return NextResponse.json(buildApiError('Order not found.', 'ORDER_NOT_FOUND'), { status: 404 });
@@ -60,6 +68,10 @@ export async function POST(request: Request) {
         );
       }
 
+      if (error.message === 'REFUND_REQUIRED') {
+        return NextResponse.json(buildApiError('Payment was received but the order could not be fulfilled. Please contact support.', 'REFUND_REQUIRED'), { status: 409 });
+      }
+
       if (error.message === 'STOCK_CONFLICT') {
         return NextResponse.json(
           buildApiError('Your order could not be finalized because stock changed. Please contact support.', 'STOCK_CONFLICT'),
@@ -75,11 +87,11 @@ export async function POST(request: Request) {
       }
 
       if (error instanceof RazorpayConfigError) {
-        return NextResponse.json(buildApiError(error.message, 'PAYMENT_NOT_CONFIGURED'), { status: 503 });
+        return NextResponse.json(buildApiError('Payments are temporarily unavailable.', 'PAYMENT_NOT_CONFIGURED'), { status: 503 });
       }
     }
 
-    console.error('Verify payment error:', error);
+    console.error('Unable to verify checkout payment');
     return NextResponse.json(buildApiError('Unable to verify payment. Please try again.', 'INTERNAL_SERVER_ERROR'), {
       status: 500,
     });

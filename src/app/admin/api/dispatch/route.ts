@@ -1,13 +1,17 @@
 import { getAdminSessionFromCookieStore } from '@/lib/auth/server';
 import { prisma } from '@/lib/prisma';
+import { badRequestBodyResponse, readBoundedForm } from '@/lib/security/body';
+import { isSameOriginMutation } from '@/lib/security/request';
 
 export async function POST(request: Request) {
   if (!await getAdminSessionFromCookieStore()) return new Response(null, { status: 401 });
-  if (request.headers.get('origin') !== new URL(request.url).origin) return new Response(null, { status: 403 });
-  const form = await request.formData();
+  if (!isSameOriginMutation(request)) return new Response(null, { status: 403 });
+  let form: FormData;
+  try { form = await readBoundedForm(request, 8192); }
+  catch (error) { return badRequestBodyResponse(error) ?? new Response(null, { status: 400 }); }
   const id = String(form.get('id') ?? '');
   const porterBooking = String(form.get('booking') ?? '').trim();
-  if (!id || !porterBooking || porterBooking.length > 160) return new Response('Invalid booking reference.', { status: 400 });
+  if (!id || id.length > 128 || !porterBooking || porterBooking.length > 160) return new Response('Invalid booking reference.', { status: 400 });
   const result = await prisma.order.updateMany({
     where: { id, status: 'PAID', payments: { some: { status: 'PAID' } } },
     data: { porterBooking, status: 'SHIPPED' },

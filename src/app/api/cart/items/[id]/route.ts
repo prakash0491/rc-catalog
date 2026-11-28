@@ -2,6 +2,8 @@ import 'server-only';
 
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { consumeRateLimit } from '@/lib/security/rate-limit';
+import { readBoundedJson, RequestBodyTooLarge } from '@/lib/security/body';
 
 import { buildApiError, buildApiSuccess } from '@/lib/api-utils';
 import { getCustomerSession } from '@/lib/auth/customer-session';
@@ -31,7 +33,12 @@ async function getCartForCurrentUser() {
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const body = await request.json().catch(() => ({}));
+    const limited = await consumeRateLimit('cart-write', request.headers);
+    if (limited) return limited;
+    const body = await readBoundedJson(request, 8192).catch(error => {
+      if (error instanceof RequestBodyTooLarge) throw error;
+      return null;
+    });
     const parsed = updateSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -59,6 +66,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     return NextResponse.json(buildApiSuccess({ item: updated }));
   } catch (error) {
+    if (error instanceof RequestBodyTooLarge) return NextResponse.json(buildApiError('Request is too large.', 'REQUEST_TOO_LARGE'), { status: 413 });
     if (error instanceof Error && error.message === 'INVALID_QUANTITY') {
       return NextResponse.json(buildApiError('Invalid quantity.', 'INVALID_QUANTITY'), { status: 400 });
     }
@@ -68,13 +76,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (error instanceof Error && error.message === 'INSUFFICIENT_STOCK') {
       return NextResponse.json(buildApiError('Requested quantity exceeds available stock.', 'INSUFFICIENT_STOCK'), { status: 409 });
     }
-    console.error('Update cart item error:', error);
+    console.error('Unable to update cart item');
     return NextResponse.json(buildApiError('Unable to update cart item.', 'INTERNAL_SERVER_ERROR'), { status: 500 });
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const limited = await consumeRateLimit('cart-write', request.headers);
+    if (limited) return limited;
     const { id } = await params;
     const cart = await getCartForCurrentUser();
 
@@ -90,8 +100,8 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
     await removeCartItem(id, cart.id);
     return NextResponse.json(buildApiSuccess({ removed: true }));
-  } catch (error) {
-    console.error('Remove cart item error:', error);
+  } catch {
+    console.error('Unable to remove cart item');
     return NextResponse.json(buildApiError('Unable to remove cart item.', 'INTERNAL_SERVER_ERROR'), { status: 500 });
   }
 }

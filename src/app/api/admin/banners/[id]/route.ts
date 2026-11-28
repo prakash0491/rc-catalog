@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { badRequestBodyResponse, readBoundedForm, readBoundedJson } from '@/lib/security/body';
 import { z } from 'zod';
 
 import { buildApiError, buildApiSuccess, formatZodErrorMessage } from '@/lib/api-utils';
-import { ADMIN_AUTH_COOKIE, verifyAdminSession } from '@/lib/auth/server';
+import { ADMIN_AUTH_COOKIE, getAdminSessionFromToken } from '@/lib/auth/server';
 import { deleteBanner, getAdminBannerById, parseBannerForm, updateBanner, updateBannerActiveState } from '@/lib/banners';
 
 const activeStateSchema = z.object({
@@ -16,7 +17,7 @@ async function requireAdminSession(request: NextRequest) {
     return null;
   }
 
-  return verifyAdminSession(token);
+  return getAdminSessionFromToken(token);
 }
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -49,7 +50,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     }
 
     const { id } = await context.params;
-    const formData = await request.formData();
+    const formData = await readBoundedForm(request, 256 * 1024);
     const input = parseBannerForm(formData);
     const banner = await updateBanner(id, input);
 
@@ -59,6 +60,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
 
     return NextResponse.json(buildApiSuccess(banner));
   } catch (error) {
+    const bodyError = badRequestBodyResponse(error);
+    if (bodyError) return bodyError;
     if (error instanceof z.ZodError) {
       return NextResponse.json(buildApiError(formatZodErrorMessage(error), 'INVALID_INPUT'), { status: 400 });
     }
@@ -76,7 +79,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     }
 
     const { id } = await context.params;
-    const payload = activeStateSchema.parse(await request.json());
+    const payload = activeStateSchema.parse(await readBoundedJson(request, 32 * 1024));
     const banner = await updateBannerActiveState(id, payload.isActive);
 
     if (!banner) {
@@ -85,6 +88,8 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
 
     return NextResponse.json(buildApiSuccess(banner));
   } catch (error) {
+    const bodyError = badRequestBodyResponse(error);
+    if (bodyError) return bodyError;
     if (error instanceof z.ZodError) {
       return NextResponse.json(buildApiError(formatZodErrorMessage(error), 'INVALID_INPUT'), { status: 400 });
     }

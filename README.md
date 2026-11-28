@@ -46,7 +46,7 @@ Open http://localhost:3000. The admin CMS lives at http://localhost:3000/admin/l
 | `CUSTOMER_JWT_SECRET` | Yes in production | Signs customer sessions. Must differ from the admin secret |
 | `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | For uploads | Admin image upload endpoint |
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | For checkout | Server-side Razorpay API calls |
-| `RAZORPAY_WEBHOOK_SECRET` | For webhooks | Verifies `/api/checkout/webhook` signatures |
+| `RAZORPAY_WEBHOOK_SECRET` | For webhooks | Verifies `/api/webhooks/razorpay` signatures |
 | `RAZORPAY_CURRENCY` | Optional | Order/checkout currency, default `INR` |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | Optional | Creates/updates an admin during `db:seed` |
 
@@ -94,5 +94,5 @@ For end-to-end verification, point `DATABASE_URL` at a disposable PostgreSQL dat
 - Checkout only finalizes orders when the provider reports `captured`; amounts, currency and line snapshots are re-verified server-side.
 - Order creation is idempotent: an open pending order is reused when the cart snapshot, total and currency still match.
 - Catalog queries exclude drafts, soft-deleted products, inactive variants and inactive categories.
-- Auth endpoints currently have no distributed rate limiting. Put them behind a WAF/edge limiter if exposed to untrusted traffic.
+- The app uses PostgreSQL-backed limits for admin authentication, cart writes and checkout. See [SECURITY.md](./SECURITY.md) before releasing or pointing a Next.js production build at a new environment.
 - In-memory fallbacks (for example public content) are best-effort; PostgreSQL is required for cart, orders, wishlist and admin features.

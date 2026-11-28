@@ -1,6 +1,6 @@
+import { MAX_UPLOAD_BYTES } from '@/lib/security/request';
 import { v2 as cloudinary } from 'cloudinary';
 
-const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 function assertCloudinaryConfigured() {
@@ -20,19 +20,29 @@ function assertCloudinaryConfigured() {
   });
 }
 
-function validateImageFile(file: File) {
+export class InvalidImageUpload extends Error {}
+
+export async function validateImageFile(file: File) {
   if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-    throw new Error('Only JPEG, PNG, WebP, and GIF images are supported.');
+    throw new InvalidImageUpload('Only JPEG, PNG, WebP, and GIF images are supported.');
   }
 
-  if (file.size > MAX_IMAGE_SIZE_BYTES) {
-    throw new Error('Image must be 5 MB or smaller.');
+  if (!file.size || file.size > MAX_UPLOAD_BYTES) {
+    throw new InvalidImageUpload('Image must be nonempty and 4 MiB or smaller.');
   }
+  const bytes = Buffer.from(await file.slice(0, 16).arrayBuffer());
+  const expected = {
+    'image/jpeg': bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])),
+    'image/png': bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+    'image/gif': ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii')),
+    'image/webp': bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP',
+  }[file.type];
+  if (!expected) throw new InvalidImageUpload('File content does not match the selected image type.');
 }
 
 async function uploadImage(file: File, folder: string, publicId?: string) {
+  await validateImageFile(file);
   assertCloudinaryConfigured();
-  validateImageFile(file);
 
   const buffer = Buffer.from(await file.arrayBuffer());
   const dataUri = `data:${file.type};base64,${buffer.toString('base64')}`;

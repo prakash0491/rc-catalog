@@ -18,6 +18,7 @@ export async function findAdminByEmail(email: string) {
 }
 
 export async function authenticateAdmin(email: string, password: string): Promise<AdminSession | null> {
+  if (!password || new TextEncoder().encode(password).length > 72) return null;
   const admin = await findAdminByEmail(email);
 
   if (!admin) {
@@ -34,5 +35,6 @@ export async function authenticateAdmin(email: string, password: string): Promis
     id: admin.id,
     email: admin.email,
     name: admin.name,
+    sessionVersion: admin.sessionVersion,
   };
 }

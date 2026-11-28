@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { buildApiError, buildApiSuccess } from '@/lib/api-utils';
-import { ADMIN_AUTH_COOKIE, verifyAdminSession } from '@/lib/auth/server';
-import { uploadBannerImage } from '@/lib/cloudinary';
+import { ADMIN_AUTH_COOKIE, getAdminSessionFromToken } from '@/lib/auth/server';
+import { readBoundedForm, RequestBodyTooLarge } from '@/lib/security/body';
+import { MAX_UPLOAD_REQUEST_BYTES } from '@/lib/security/request';
+import { InvalidImageUpload, uploadBannerImage } from '@/lib/cloudinary';
 
 async function requireAdminSession(request: NextRequest) {
   const token = request.cookies.get(ADMIN_AUTH_COOKIE)?.value;
@@ -11,7 +13,7 @@ async function requireAdminSession(request: NextRequest) {
     return null;
   }
 
-  return verifyAdminSession(token);
+  return getAdminSessionFromToken(token);
 }
 
 export async function POST(request: NextRequest) {
@@ -22,7 +24,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(buildApiError('Unauthorized.', 'UNAUTHORIZED'), { status: 401 });
     }
 
-    const formData = await request.formData();
+    const formData = await readBoundedForm(request, MAX_UPLOAD_REQUEST_BYTES);
     const image = formData.get('image');
 
     if (!(image instanceof File)) {
@@ -33,9 +35,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(buildApiSuccess(upload), { status: 201 });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unable to upload banner image.';
-    const status = message.includes('Cloudinary credentials') ? 500 : 400;
-
-    return NextResponse.json(buildApiError(message, 'UPLOAD_FAILED'), { status });
+    if (error instanceof RequestBodyTooLarge) return NextResponse.json(buildApiError('Upload is too large.', 'UPLOAD_FAILED'), { status: 413 });
+    if (error instanceof InvalidImageUpload) return NextResponse.json(buildApiError(error.message, 'UPLOAD_FAILED'), { status: 400 });
+    console.error('Admin image upload failed');
+    return NextResponse.json(buildApiError('Unable to upload image.', 'UPLOAD_FAILED'), { status: 500 });
   }
 }

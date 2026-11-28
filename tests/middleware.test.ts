@@ -23,6 +23,32 @@ describe('page access control', () => {
     const target = new URL(response.headers.get('location')!);
     expect(target.searchParams.get('next')).toBe(`${path}?test=1`);
   });
+  it('rejects browser mutations without the same origin and permits matching origins', async () => {
+    const url = 'http://localhost/api/checkout/create-order';
+    expect((await middleware(new NextRequest(url, { method: 'POST' }))).status).toBe(403);
+    expect((await middleware(new NextRequest(url, { method: 'POST', headers: { origin: 'http://localhost' } }))).status).toBe(200);
+  });
+  it('matches the requested host when Next reconstructs the local URL', async () => {
+    const request = new NextRequest('http://localhost/api/checkout/create-order', { method: 'POST', headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000' } });
+    expect((await middleware(request)).status).toBe(200);
+  });
+  it('hides admin routes in production without the private entrance configured', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ADMIN_ENTRY_TOKEN', undefined);
+    expect((await middleware(new NextRequest('http://localhost/admin/login'))).status).toBe(404);
+  });
+  it('sets an entrance cookie different from the private URL token', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const testKey = 'entrance-test-only-12345678901234567890';
+    vi.stubEnv('ADMIN_ENTRY_TOKEN', testKey);
+    const base = 'https://example.test';
+    const response = await middleware(new NextRequest(base + '/garage-access/' + testKey));
+    const entry = response.cookies.get('garage_entry');
+    expect(entry?.value).toMatch(/^[0-9a-f]{64}$/);
+    expect(entry?.value).not.toContain(testKey);
+    expect(entry).toMatchObject({ httpOnly: true, secure: true, sameSite: 'strict' });
+    expect((await middleware(new NextRequest(base + '/admin/login', { headers: { cookie: 'garage_entry=' + entry?.value } }))).status).toBe(200);
+  });
   it('allows an authenticated admin', async () => {
     const token = await signAdminSession({ id: 'admin', email: 'admin@example.com', name: 'Admin' });
     expect((await middleware(new NextRequest('http://localhost/admin/products', { headers: { cookie: `${ADMIN_AUTH_COOKIE}=${token}` } }))).status).toBe(200);

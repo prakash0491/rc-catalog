@@ -33,6 +33,7 @@ describe('admin settings and recovery', () => {
       form.set('mode','recover');form.set('email','admin@example.test');form.set('password','replacement-password');
       db.updateMany.mockResolvedValueOnce({count:1}).mockResolvedValueOnce({count:0});
       await expect(submitSecurity(form)).rejects.toThrow('/admin/recover?error=1');
+      expect(db.updateMany.mock.lastCall?.[0].data.sessionVersion).toEqual({ increment: 1 });
       expect(db.updateMany.mock.lastCall?.[0].where.otpStep.lt).toBeTypeOf('number');
     } finally {vi.unstubAllEnvs();}
   });

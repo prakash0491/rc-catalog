@@ -46,7 +46,7 @@ Vercel project: `prakashs-projects-ac14c3f3/rc-catalog-preview`
 | DB drivers | `@prisma/adapter-neon` for Neon hosts, `@prisma/adapter-pg` otherwise |
 | Auth | `jose` (HS256 JWTs), separate admin/customer secrets + audiences, bcryptjs cost 12 |
 | Payments | Razorpay **test mode only** (enforced in code) |
-| Media | Cloudinary (server-side uploads; 5 MB, JPEG/PNG/WebP/GIF) |
+| Media | Cloudinary (server-side uploads; 4 MiB, JPEG/PNG/WebP/GIF) |
 | Validation | Zod 4, shared by API routes and forms |
 | Tests | Vitest 4 + Testing Library (19 files, 223 tests) |
 | Hosting | Vercel (primary) and OpenNext + Cloudflare Workers (secondary) |
@@ -318,9 +318,7 @@ npx vercel@latest deploy --prod --yes
   because `NEXT_PUBLIC_SITE_URL` is baked in.
 - `/api/checkout/quote`, products, admin, guest cart and signed webhooks are verified working on
   this target.
-- Vercel does **not** run `worker.mjs` or the Workers rate-limit bindings; there is currently no
-  distributed rate limiting on Vercel. Add one (e.g. Upstash) before exposing admin/checkout to
-  hostile traffic.
+- Vercel does **not** run `worker.mjs` or the Workers rate-limit bindings. The primary app uses PostgreSQL-backed limits for admin authentication, cart writes and checkout. Review [SECURITY.md](./SECURITY.md) for migration and environment requirements.
 
 ### 6.5 Deploying to Cloudflare Workers (secondary target)
 

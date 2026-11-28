@@ -7,10 +7,6 @@ function redirectToHome(request: NextRequest) {
   return clearAdminSessionCookie(response);
 }
 
-export async function GET(request: NextRequest) {
-  return redirectToHome(request);
-}
-
 export async function POST(request: NextRequest) {
   return redirectToHome(request);
 }

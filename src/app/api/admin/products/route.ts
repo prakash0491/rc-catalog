@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { badRequestBodyResponse, readBoundedForm, readBoundedJson } from '@/lib/security/body';
 import { ProductStatus } from '@prisma/client';
 import { z } from 'zod';
 
 import { buildApiError, buildApiSuccess, formatZodErrorMessage, parsePaginationParams, parseQueryParam } from '@/lib/api-utils';
-import { ADMIN_AUTH_COOKIE, verifyAdminSession } from '@/lib/auth/server';
+import { ADMIN_AUTH_COOKIE, getAdminSessionFromToken } from '@/lib/auth/server';
 import {
   buildProductFormInput,
   bulkUpdateProducts,
@@ -18,7 +19,7 @@ async function requireAdminSession(request: NextRequest) {
     return null;
   }
 
-  return verifyAdminSession(token);
+  return getAdminSessionFromToken(token);
 }
 
 export async function GET(request: NextRequest) {
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(buildApiError('Unauthorized.', 'UNAUTHORIZED'), { status: 401 });
     }
 
-    const formData = await request.formData();
+    const formData = await readBoundedForm(request, 256 * 1024);
     const input = buildProductFormInput(formData);
     const createdProduct = await createAdminProduct(input);
 
@@ -61,6 +62,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(buildApiSuccess(createdProduct), { status: 201 });
   } catch (error) {
+    const bodyError = badRequestBodyResponse(error);
+    if (bodyError) return bodyError;
     if (error instanceof z.ZodError) {
       return NextResponse.json(buildApiError(formatZodErrorMessage(error), 'INVALID_INPUT'), { status: 400 });
     }
@@ -82,11 +85,13 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json(buildApiError('Unauthorized.', 'UNAUTHORIZED'), { status: 401 });
     }
 
-    const parsed = bulkActionSchema.parse(await request.json());
+    const parsed = bulkActionSchema.parse(await readBoundedJson(request, 32 * 1024));
     const count = await bulkUpdateProducts(parsed.ids, parsed.action);
 
     return NextResponse.json(buildApiSuccess({ count }));
   } catch (error) {
+    const bodyError = badRequestBodyResponse(error);
+    if (bodyError) return bodyError;
     if (error instanceof z.ZodError) {
       return NextResponse.json(buildApiError('Invalid bulk action.', 'INVALID_INPUT'), { status: 400 });
     }

@@ -1,24 +1,41 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { ADMIN_AUTH_COOKIE, ADMIN_LOGIN_PATH, verifyAdminSession } from '@/lib/auth/edge';
+import { isSameOriginMutation } from '@/lib/security/request';
 import { CUSTOMER_AUTH_COOKIE, CUSTOMER_LOGIN_PATH, verifyCustomerSession } from '@/lib/auth/customer-edge';
 
 const PUBLIC_ADMIN_PATHS = [ADMIN_LOGIN_PATH, '/admin/recover', '/admin/api/login', '/admin/api/logout'];
+
+async function entranceCookie(token: string) {
+  const bytes = new TextEncoder().encode('garage-entry-cookie:v2:' + token);
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   const gate = process.env.ADMIN_ENTRY_TOKEN;
-  if (gate && pathname.startsWith('/garage-access/')) {
-    if (pathname !== '/garage-access/' + gate) return new NextResponse(null, { status: 404 });
+  const adminPath = /^\/(?:api\/)?admin(?:\/|$)/.test(pathname);
+  const entrance = pathname.startsWith('/garage-access/');
+  const gateAvailable = Boolean(gate && (process.env.NODE_ENV !== 'production' || /^[A-Za-z0-9_-]{32,}$/.test(gate)));
+  const hidden = () => new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  if ((adminPath || entrance) && process.env.NODE_ENV === 'production' && !gateAvailable) return hidden();
+  if (gate && gateAvailable && entrance) {
+    if (request.method !== 'GET' || pathname !== '/garage-access/' + gate) return hidden();
     const response = NextResponse.redirect(new URL('/admin/login', request.url));
-    response.cookies.set('garage_entry', gate, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: 86400 });
+    response.cookies.set('garage_entry', await entranceCookie(gate), { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: 86400 });
     response.headers.set('Cache-Control', 'no-store');
     response.headers.set('Referrer-Policy', 'no-referrer');
     return response;
   }
-  if (gate && (pathname.startsWith('/admin') || pathname.startsWith('/api/admin')) && request.cookies.get('garage_entry')?.value !== gate) {
-    return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  if (gate && gateAvailable && adminPath && request.cookies.get('garage_entry')?.value !== await entranceCookie(gate)) return hidden();
+
+  const browserWrite = adminPath || /^\/api\/(?:cart|checkout)(?:\/|$)/.test(pathname);
+  if (browserWrite && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !isSameOriginMutation(request)) {
+    return NextResponse.json({ success: false, error: { message: 'Request origin not allowed.', code: 'INVALID_ORIGIN' } }, {
+      status: 403, headers: { 'Cache-Control': 'no-store' },
+    });
   }
 
   if (/^\/api\/(auth|wishlist|orders)(?:\/|$)/.test(pathname)) {
@@ -73,5 +90,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/garage-access/:path*', '/api/admin/:path*', '/admin/:path*', '/account/:path*', '/api/auth/:path*', '/api/wishlist/:path*', '/api/orders/:path*', '/api/cart/:path*'],
+  matcher: ['/garage-access/:path*', '/api/admin/:path*', '/admin/:path*', '/account/:path*', '/api/auth/:path*', '/api/wishlist/:path*', '/api/orders/:path*', '/api/cart/:path*', '/api/checkout/:path*'],
 };

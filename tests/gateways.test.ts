@@ -40,16 +40,16 @@ describe('Cloudinary uploads', () => {
     expect(cloud.uploader.upload).not.toHaveBeenCalled();
   });
   it('rejects oversized files', async () => {
-    await expect(uploadProductImage(new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' }))).rejects.toThrow('5 MB');
+    await expect(uploadProductImage(new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' }))).rejects.toThrow('4 MiB');
   });
   it('uploads into the intended folder', async () => {
     cloud.uploader.upload.mockResolvedValue({ secure_url: 'https://res.cloudinary.com/test/a.png', public_id: 'image', width: 10, height: 20 });
-    expect(await uploadProductImage(new File(['png'], 'small.png', { type: 'image/png' }))).toMatchObject({ publicId: 'image', width: 10 });
+    expect(await uploadProductImage(new File([new Uint8Array([137,80,78,71,13,10,26,10])], 'small.png', { type: 'image/png' }))).toMatchObject({ publicId: 'image', width: 10 });
     expect(cloud.uploader.upload).toHaveBeenCalledWith(expect.stringContaining('data:image/png;base64,'), expect.objectContaining({ folder: 'rc-catalog/products', overwrite: false }));
   });
   it('resolves deterministic duplicate imports', async () => {
     cloud.uploader.upload.mockRejectedValue(new Error('already exists'));
     cloud.api.resource.mockResolvedValue({ secure_url: 'https://res.cloudinary.com/test/a.png', public_id: 'existing' });
-    expect((await uploadProductImage(new File(['png'], 'a.png', { type: 'image/png' }), 'asset')).publicId).toBe('existing');
+    expect((await uploadProductImage(new File([new Uint8Array([137,80,78,71,13,10,26,10])], 'a.png', { type: 'image/png' }), 'asset')).publicId).toBe('existing');
   });
 });

@@ -531,12 +531,6 @@ export async function verifyCheckoutPayment(params: {
     throw new Error('ORDER_NOT_FOUND');
   }
 
-  if (payment.status === 'PAID') {
-    if (payment.order.status === 'REFUND_REQUIRED') throw new Error('STOCK_CONFLICT');
-    // Idempotent: the payment is already finalized.
-    return { orderId: payment.orderId, alreadyProcessed: true };
-  }
-
   if (
     !verifyRazorpayPaymentSignature({
       razorpayOrderId,
@@ -545,6 +539,12 @@ export async function verifyCheckoutPayment(params: {
     })
   ) {
     throw new Error('VERIFICATION_FAILED');
+  }
+
+  if (payment.status === 'PAID') {
+    if (payment.providerPaymentId !== razorpayPaymentId) throw new Error('VERIFICATION_FAILED');
+    if (payment.order.status === 'REFUND_REQUIRED') throw new Error('REFUND_REQUIRED');
+    return { orderId: payment.orderId, alreadyProcessed: true };
   }
 
   // Confirm the amount charged matches the server-calculated order total.
@@ -558,6 +558,7 @@ export async function verifyCheckoutPayment(params: {
     // available for the capture webhook rather than marking them failed.
     throw new Error('PAYMENT_NOT_CAPTURED');
   }
+  if (razorpayPayment.id !== razorpayPaymentId) throw new Error('VERIFICATION_FAILED');
   const expectedAmount = toRazorpayAmount(Number(payment.order.total), payment.order.currency);
 
   if (
@@ -582,6 +583,11 @@ export async function verifyCheckoutPayment(params: {
       providerPaymentId: razorpayPaymentId,
       razorpaySignature,
     });
+    if (result.alreadyProcessed) {
+      const saved = await prisma.payment.findUnique({ where: { id: payment.id }, include: { order: true } });
+      if (!saved || saved.status !== 'PAID' || saved.providerPaymentId !== razorpayPaymentId) throw new Error('VERIFICATION_FAILED');
+      if (saved.order.status === 'REFUND_REQUIRED') throw new Error('REFUND_REQUIRED');
+    }
     return { orderId: payment.orderId, alreadyProcessed: result.alreadyProcessed };
   } catch (error) {
     if (error instanceof Error && error.message === 'STOCK_CONFLICT') {
@@ -619,7 +625,7 @@ export async function handleRazorpayWebhookEvent(payload: RazorpayWebhookPayload
   const event = payload.event;
   const paymentEntity = payload.payload?.payment?.entity;
 
-  if (!paymentEntity?.order_id) {
+  if ((event !== 'payment.captured' && event !== 'payment.failed') || !paymentEntity?.order_id) {
     return { handled: false };
   }
 
