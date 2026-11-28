@@ -1,387 +1,82 @@
 # AGENTS.md
 
-Instructions and orientation for AI agents (and humans) working in this repository.
+Read this handoff before editing, migrating, or deploying. This is the canonical agent guide for **VISH GARAGE / rc-catalog**, an RC product storefront and admin CMS. It is unrelated to the Tableau-to-Luzmo project.
 
-This file describes **what the system is, how it is wired, and how to change it safely**.
-Read it before editing code, running migrations, or deploying.
+## 1. Where to start
 
----
+- GitHub: https://github.com/prakash0491/rc-catalog. The local Windows checkout is commonly at Desktop/rc-catalog. Check git status and recent commits first.
+- Stack: Next.js App Router / React / TypeScript / Tailwind, Vercel, Neon PostgreSQL with Prisma 6, Cloudinary, Razorpay test checkout, Vitest and Testing Library. Exact versions are in package.json.
+- Before shipping code, run npm run typecheck, npm run lint, npm test, and npm run build. The unit suite does not require real service credentials. npm run build generates the Prisma client via prebuild.
+- Keep the guest-first storefront. Do not restore customer sign-in or checkout accounts without a product decision. Product content and orders are data, not deployment configuration.
+- Never put passwords, connection strings, app or payment keys, cookies, private entrance URLs, backup contents, or customer data in Git, logs, screenshots, chat, or deployment archives. Use .env.example for names/placeholders only.
 
-## 1. What this project is
+## 2. Deployment and database map
 
-`rc-catalog` is a Next.js 15 App Router storefront and admin CMS for an RC-toy catalogue.
+Snapshot verified 2026-11-28 UTC. Recheck deployment assignments before changing them.
 
-It has two halves:
-
-- **Public storefront** — catalogue browsing, search, categories, guest cart, PIN-code based
-  delivery pricing, Razorpay test checkout, order confirmation.
-- **Admin CMS** — cookie/JWT protected dashboard for products, categories, banners, offers,
-  orders, inquiries and business settings, plus Cloudinary image uploads.
-
-It is a **guest-first** storefront. Customer accounts still exist in the schema and code, but the
-live storefront deliberately disables them (see §4.3). Do not re-enable them by accident.
-
-### Live preview
-
-| Target | URL | Status |
+| Purpose | URL | Last verified deployment |
 | --- | --- | --- |
-| Vercel Hobby (dev) | `https://rc-catalog-dev.vercel.app` | Sign-in protected alias to the current dev build |
+| Private development | https://rc-catalog-dev.vercel.app | Commit 4668f38; manually pinned to deployment DqiEmLZjDJniae6u7Rx1Rt9Wh2bs; Vercel sign-in required |
+| Public demo | https://rc-catalog-preview.vercel.app | Commit 17274a8; deployment 2PeFiNAF6CZiCjBHgwgwEgqRe68E; no Vercel sign-in for storefront; admin password required |
+| Actual production | Not launched | Do not treat either test URL as production |
 
-Vercel project: `prakashs-projects-ac14c3f3/rc-catalog-preview`
-(`projectId prj_AbyUifpnHe57yUHx1nPFxChOHeVA`). Git production branch is `main`, but automatic deployment is paused. This project and its alias are for development, not real orders.
+Both links use the Vercel project prakashs-projects-ac14c3f3/rc-catalog-preview. The public demo is the project's assigned default domain. The private dev URL is a separate, manually assigned alias. They can serve **different code builds but share the same test database and admin account**. A catalog, settings, or credential change in the database can affect both without a redeploy. Keep the unrelated Vercel project rc_garage untouched.
 
-> The preview database and every preview credential are **temporary**. Create a fresh production
-> database and rotate all secrets before going live. Never commit `.env*` files.
+The shared test database is neondb in Neon project rc_car. Its branch is technically named production, but the owner designated that existing branch as **dev only**. Confirm the exact branch and endpoint before any write. A backup branch named backup-dev-before-security-20261128 was created before the security migration; do not use it as an app database. The owner plans to create an isolated production database when ready. No live credentials, customer data, or real orders belong on the current preview/dev setup.
 
----
+### Release workflow
 
-## 2. Stack
+- Git pushes to main do not trigger a build: vercel.json disables automatic deployment from main. Do not remove the hold without an agreed deploy plan.
+- Verify the linked Vercel project and its assigned domains; build from tracked source only (e.g. a git archive), never upload the whole local checkout. Do not include .env.preview, .env.local, or local handoff files.
+- Stage in the existing demo project: npx vercel@latest deploy --prod --skip-domain --scope prakashs-projects-ac14c3f3 --yes. Vercel's technical Production target here is **not** the real production environment.
+- For the current public demo behavior, add --env ADMIN_DIRECT_DEMO_ENTRY=1 to that staged deployment. This is a deployment-level setting; it is not enabled globally. Leave it unset on dev or a future real production deployment.
+- Smoke test the staged build before switching traffic. For **private dev only**, set the dev alias to the verified build; it does not follow future builds. For **public demo only**, confirm the project's only assigned domain is the demo, then promote the verified deployment. Recheck both URLs after changing one. Do not move both by default.
+- Verify storefront access, admin sign-in and signed-out boundaries, cart and PIN quotes, plus the changed feature. Test payment lifecycle in Razorpay Test Mode before enabling payments in real production. Do not submit an actual payment or order simply to smoke-test a release.
+- The legacy Cloudflare Worker rc-catalog-preview and deployment tooling were retired; do not resurrect or deploy there. Earlier rc_garage build failure for missing Prisma porterBooking types was resolved in the modern build flow by generating Prisma before Next builds.
 
-| Layer | Technology |
+## 3. Admin, settings and operational notes
+
+- The demo's temporary entry point is /admin on the exact rc-catalog-preview.vercel.app host. It leads to /admin/login and grants an entrance cookie, **not** an authenticated session. Other hosts retain the private-entry requirement. Direct entry is off by default and must be absent in real production. Existing admin authentication, rate limiting and same-origin checks still apply.
+- Normal sign-in: POST /admin/api/login accepts form data and redirects (303). src/lib/auth/admin.ts normalizes email and verifies bcrypt; session.ts and jwt.ts issue a 12-hour HttpOnly JWT and validate the database session version. Password changes should increment Admin.sessionVersion to invalidate prior sessions. The private entrance cookie is separate from the auth cookie.
+- Local test credentials are managed in gitignored .env.preview with DEV_ADMIN_EMAIL and DEV_ADMIN_PASSWORD; the database stores the canonical login email and a bcrypt hash, not a plaintext password. The file is not read by the deployed app. To apply a credential change, update only the verified test Admin row and verify sign-in on the intended URL. Never run catalog seeding to change a password.
+- A previous login mismatch was caused by an unquoted hash character in .env.preview: dotenv interpreted everything after it as a comment. Quote passwords containing such characters, parse with dotenv, and verify the exact intended value without printing it. Clear old Chrome autofill before reproducing a login failure.
+- Admin role checks are separate from Vercel protection. Public storefront access does not grant access to the CMS. Keeping demo and dev data separate would require separate database targets, not just different URL labels.
+- The demo's Admin Security and Forgot Password pages currently show disabled placeholders. Authenticator enrollment is deferred; email codes are not implemented or sent. Unpublished email-code work was discarded, with no schema change applied. The owner will configure an email sender later. Do not hardcode an inbox, enable incomplete recovery, or assume dev and demo have identical admin UI.
+- Admin > Settings controls social URLs, WhatsApp, business details, SEO and delivery PIN fees, backed by BusinessSettings. Use complete social URLs and a WhatsApp number including the country code. src/lib/public-content.ts supplies storefront values and fallbacks. The settings form shows a dismissible confirmation only after the API confirms success, and shows an error otherwise. These settings changes do not require a redeploy.
+- Demo stock was raised to a minimum of 10 units across 38 current product records, including those previously out of stock; higher values were preserved and stale stock flags corrected. This was a test-data edit, not a permanent inventory rule. Recheck current counts in the database. Never treat demo prices, stock or delivery settings as real launch data.
+
+## 4. Architecture and invariants
+
+- src/app houses storefront pages, separate admin auth/protected groups, and route handlers. src/components houses UI. src/lib holds commerce, auth, catalog and delivery logic; scripts houses imports; prisma houses schema and migrations; tests holds verification. README.md and SECURITY.md add setup and security checks.
+- Request flow: browser -> Next middleware -> server page/route handler -> service module -> Prisma -> Neon. src/lib/prisma.ts creates a lazy module-level PrismaClient using PrismaNeon for Neon hosts and PrismaPg otherwise. Import the shared prisma client in app code, not a competing client. Keep database/payment modules server-only.
+- Protect customer privacy and history: public product queries exclude drafts, soft-deleted and inactive products/categories. Order items preserve immutable purchase snapshots. Do not rewrite old order lines to match current product data.
+- Guest carts use rc_guest_session. Middleware strips the old customer session from carts and returns 410 for legacy customer auth/wishlist/order APIs. Existing legacy files are not permission to re-enable them.
+- Delivery uses src/lib/configured-delivery.ts. Saved PIN rows in Admin Settings are expressed in rupees, one per line; they override the environment fallback when configured. DELIVERY_FEES_PAISE uses integer paise. An unknown PIN returns no quote; known test example: 560001 returned 4900 paise at verification. A zero-fee configured PIN is valid.
+- Checkout: add product to guest cart -> quote PIN -> create idempotent order and Razorpay order -> open Razorpay Checkout -> verify payment or process the signed capture webhook -> finalize and decrement stock atomically. Preserve duplicate-event safety, signature checks on the raw webhook body, and server-side validation of prices, amounts, currency and payment identity. A captured mismatch or stock conflict can require manual refund; never silently mark it unpaid or auto-refund it. Admin dispatch records a Porter booking reference and moves eligible paid orders to SHIPPED.
+- Razorpay is **test-only** in src/lib/razorpay.ts and rejects live keys. Standard UPI gateway pricing is pay-as-you-go; verify merchant terms before launch. Do not enable live modes as part of a demo fix.
+- Security hardening: preserve database rate limits, session version checks, expiry, CSRF/same-origin checks, bounded request bodies and image uploads, and headers. For normal admin form pages, keep Referrer-Policy: same-origin. Using no-referrer there previously caused Chrome form POSTs to send Origin: null and fail with INVALID_ORIGIN. Keep no-referrer on the private entrance redirect; do not weaken the Origin check to work around this.
+- Use explicit Zod validation and API envelopes from src/lib/api-utils.ts. Keep catalog money in rupees, payment amounts in paise, timestamps in UTC, and secrets out of client code.
+
+## 5. Local setup, migrations and production blockers
+
+- For local work: npm ci, fill an ignored env from .env.example, then npm run db:generate and npm run dev. On Windows use npm.cmd / npx.cmd when PowerShell script execution is restricted. Start with a disposable or verified test database, not production.
+- Runtime uses the pooled DATABASE_URL. Use a verified direct Neon connection for migrations; prisma.config.ts reads DATABASE_URL, so ensure the migration process points it at the direct URL without persisting or exposing secret values. Verify the migration ledger and take a backup before targeting existing data. Use npm run db:migrate for authoring on a disposable dev branch and npm run db:deploy to apply committed migrations to the approved branch.
+- The checked-in migration chain assumes earlier tables exist; there is no initial full-schema baseline. Do not blindly run it against an empty database or mark migrations as applied to silence errors. Rehearse bootstrapping separately and reconcile schema and migration history first. The shared test branch already has 202611280001_security_hardening applied (Admin.sessionVersion and SecurityRateLimit).
+- npm run db:seed is destructive to catalog data: it recreates categories, products, offers and business settings. Use it only for an approved disposable or initial catalog. SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are optional seed inputs, not the deployed login source.
+- Important configuration: DATABASE_URL, direct connection for migrations, NEXT_PUBLIC_SITE_URL (build-time public origin), distinct ADMIN_JWT_SECRET and CUSTOMER_JWT_SECRET, ADMIN_ENTRY_TOKEN, RATE_LIMIT_SECRET, Razorpay test key ID/secret and webhook secret, Cloudinary credentials. The optional demo entry flag is not a credential. Consult .env.example and the source for exact variable names; verify configuration by names only when possible.
+- Before real production: isolate the database and admin credentials; use real pricing/stock and delivery coverage; disable the demo admin shortcut and verify private entry; configure/admin-test the chosen recovery mechanism; rotate test secrets; complete Razorpay merchant activation/KYC and intentionally enable and verify live payments only in production, with signed webhooks and settlement/refund checks; review backups, migration history, observability and rollback. Plan an end-to-end Razorpay sandbox payment and webhook check first; prior deployment smoke tests did not submit a payment.
+- Cloudinary assets, Vercel, Neon and Razorpay are separate systems. A healthy build or storefront response alone does not verify uploads, payment settlement or every admin interaction. Name what was actually tested in a handoff.
+
+## 6. Recent change history
+
+| Commit | Change |
 | --- | --- |
-| Framework | Next.js `15.5.29` (App Router, Turbopack builds) |
-| UI | React `19.1`, TypeScript 5, Tailwind CSS 3, Framer Motion, Lucide, custom primitives |
-| Data | PostgreSQL + Prisma `6.19` |
-| DB drivers | `@prisma/adapter-neon` for Neon hosts, `@prisma/adapter-pg` otherwise |
-| Auth | `jose` (HS256 JWTs), separate admin/customer secrets + audiences, bcryptjs cost 12 |
-| Payments | Razorpay **test mode only** (enforced in code) |
-| Media | Cloudinary (server-side uploads; 4 MiB, JPEG/PNG/WebP/GIF) |
-| Validation | Zod 4, shared by API routes and forms |
-| Tests | Vitest 4 + Testing Library (20 files, 245 tests) |
-| Hosting | Vercel only |
-
----
-
-## 3. Repository layout
-
-```
-src/app/                 Routes, layouts, API handlers, error boundaries
-  (public)               /, /products, /products/[slug], /categories, /cart, /checkout,
-                         /confirmation/[id], /about, /contact, /faq, /login, /register, /wishlist
-  account/               Legacy customer area (server-side, but blocked by middleware)
-  admin/(auth)/login     Admin sign-in page
-  admin/(protected)/     Dashboard, products, categories, orders, offers, banner, inquiries, settings
-  admin/api/             login, logout, dispatch (Porter booking reference)
-  api/                   Public JSON API + checkout + Razorpay webhook
-src/components/          ui primitives, layout, home sections, product, cart/checkout, admin widgets
-src/lib/                 All business logic (catalog, cart, orders, auth, CMS, payments, delivery)
-src/mock/                Fallback content used when the DB is unavailable
-prisma/                  schema.prisma, seed.ts, migrations/
-scripts/                 Catalog import tooling (Cloudinary + product creation)
-tests/                   Vitest suites; Prisma/session boundaries are mocked
-src/middleware.ts        Edge route protection + legacy API blocking
-```
-
-### Request flow
-
-```
-Browser
-  → src/middleware.ts (edge): blocks legacy APIs, protects /admin and /account
-  → App Router page/route handler
-  → src/lib/* service function
-  → prisma proxy (per-request PrismaClient)
-  → Neon / PostgreSQL
-```
-
-Every API handler returns one envelope shape:
-
-```ts
-{ success: true,  data: T }
-{ success: false, error: { message: string, code: string } }
-```
-
-Helpers live in `src/lib/api-utils.ts`. Use them instead of ad-hoc JSON.
-
----
-
-## 4. Architecture details
-
-### 4.1 Database layer
-
-`src/lib/prisma.ts` exports a `Proxy` that resolves a `PrismaClient` on first property access:
-
-- Hostname ends in `.neon.tech` → `PrismaNeon` driver adapter (HTTP/WebSocket friendly).
-- Otherwise → `PrismaPg` adapter (normal Node Postgres).
-- The Node/Vercel runtime reuses one module-level client.
-
-Consequences for agents:
-
-- Never import `PrismaClient` directly in app code; import `{ prisma }` from `@/lib/prisma`.
-- Run `npm run db:generate` after any `schema.prisma` change or dependency install, or TypeScript
-  will report bogus Prisma type errors.
-
-### 4.2 Data model (18 tables)
-
-`Product`, `ProductImage`, `ProductSpecification`, `ProductVariant`, `Category`,
-`Banner`, `Offer`, `Inquiry`, `BusinessSettings`, `Admin`, `Customer`, `WishlistItem`,
-`Cart`, `CartItem`, `Order`, `OrderItem`, `Payment`.
-
-Key rules encoded in the schema:
-
-- `Product` is soft-deleted (`deletedAt`) and gated by `status` (`DRAFT`/`PUBLISHED`) and
-  `isActive`. Public queries must exclude drafts, soft-deleted rows and inactive categories.
-- `OrderItem` stores **immutable commercial snapshots** (name, slug, SKU, image, price, quantity,
-  line total), so historical orders survive product edits/deletes.
-- `Order` supports either `customerId` or `guestSessionId`; `recipientName`, `mobile`, `address`,
-  `pinCode`, `deliveryFee`, `porterBooking` were added by the guest-delivery migration.
-- `Order.checkoutKey` is unique and makes order creation idempotent for the same cart snapshot.
-- Enums: `ProductStatus`, `StockStatus`, `InquiryStatus`,
-  `OrderStatus` (`PENDING_PAYMENT`, `PAID`, `PAYMENT_FAILED`, `CANCELLED`, `PROCESSING`, `SHIPPED`,
-  `DELIVERED`, `REFUNDED`, `REFUND_REQUIRED`),
-  `PaymentStatus` (`PENDING`, `PAID`, `FAILED`, `REFUNDED`).
-
-### 4.3 Guest-first identity model
-
-Cookies:
-
-| Cookie | Purpose | TTL |
-| --- | --- | --- |
-| `rc_guest_session` | Guest cart/checkout identity (UUID) | 30 days |
-| `rc_admin_session` | Admin JWT (audience `rc-admin`) | 7 days |
-| `rc_customer_session` | Legacy customer JWT (audience `rc-customer`) | 7 days |
-
-`src/middleware.ts` enforces the migration state:
-
-- `/api/auth/*`, `/api/wishlist/*`, `/api/orders/*` → **`410 Gone`**.
-- `/api/cart/*` → strips `rc_customer_session` before the handler runs (guest carts only).
-- `/admin/*` → verifies the admin JWT; redirects to `/admin/login?next=…`.
-- `/account/*` → verifies the customer JWT; redirects to `/login?next=…`.
-
-So the customer pages and API routes still exist and compile, but are intentionally unreachable.
-Treat that as a deliberate product decision, not dead code to "clean up".
-
-### 4.4 Admin authentication
-
-- `POST /admin/api/login` consumes **`application/x-www-form-urlencoded`** (not JSON) and answers
-  with `303`: success → `Location: /admin`, failure → `/admin/login?error=invalid`.
-- `src/lib/auth/admin.ts` looks up `Admin` by lowercased email and compares with bcryptjs.
-- `src/lib/auth/jwt.ts` signs/verifies HS256 JWTs with `ADMIN_JWT_SECRET` and audience `rc-admin`.
-- `src/lib/auth/session.ts` sets an `httpOnly`, `SameSite=Lax`, `Secure`-in-production cookie.
-- `POST /admin/api/logout` clears it.
-- If `ADMIN_JWT_SECRET` is missing in production, signing/verifying throws rather than using the
-  dev fallback.
-
-Admin UI lives in the route group `src/app/admin/(protected)/`; the group layout assumes an
-authenticated session (middleware guarantees it for normal navigation).
-
-### 4.5 Catalogue and content
-
-- `src/lib/products.ts` — public catalogue queries (list, detail, related, featured, categories,
-  search suggestions).
-- `src/lib/products-api.ts` — server-side fetch helpers used by pages; they call the app's own
-  `/api/products` endpoints using `NEXT_PUBLIC_SITE_URL`. **`NEXT_PUBLIC_SITE_URL` is inlined at
-  build time**, so changing it requires a rebuild/redeploy.
-- `src/lib/admin-products.ts` — admin CRUD, slug de-duplication, soft delete, duplicate, bulk
-  publish/draft/delete. Admin forms are parsed with `adminProductFormSchema`.
-- `src/lib/public-content.ts` — aggregates business settings, hero banner, offers, categories,
-  FAQs and SEO in one cached call; falls back to `src/mock` data if the DB throws.
-- `src/lib/delivery.ts` — reads `DELIVERY_FEES_PAISE`, a JSON object mapping PIN → fee in
-  **integer paise**. Malformed JSON or an unknown PIN returns `null` (delivery unavailable).
-- `src/lib/money.ts` — `Decimal`-to-number display helpers, `formatPrice`, `computeDiscountPercent`,
-  and `toRazorpayAmount` (smallest currency unit).
-
-### 4.6 Checkout and payments
-
-Flow (guest):
-
-1. `POST /api/cart/items` — creates `rc_guest_session` + cart if absent, adds the product.
-2. `GET /api/checkout/quote?pin=560001` — returns `{ fee }` in paise, or `{ fee: null }`. Always
-   HTTP 200 for a syntactically valid request.
-3. `POST /api/checkout/create-order` — JSON body with **top-level** fields:
-   `{ recipientName, mobile, address, pinCode }` (mobile must match `^[6-9][0-9]{9}$`).
-   Responses:
-   - `401 UNAUTHORIZED` — no guest session.
-   - `400 INVALID_ADDRESS` — Zod validation failure.
-   - `422 UNSUPPORTED_PIN` — PIN not in `DELIVERY_FEES_PAISE`.
-   - `200` — `{ orderId, orderNumber, razorpayOrderId, keyId, amount (paise), currency }`.
-   Order creation is idempotent via `checkoutKey`; an open pending order is reused when the cart
-   snapshot and totals still match.
-4. Browser opens Razorpay Checkout with the returned `keyId`/`razorpayOrderId`/`amount`.
-5. Finalisation happens through **either** `POST /api/checkout/verify-payment` **or**
-   `POST /api/webhooks/razorpay` (`payment.captured`). Both converge on `finalizePaidOrder`, which
-   runs in a transaction and is idempotent:
-   - `Payment` `PENDING`/`FAILED` → `PAID` (0 rows updated ⇒ already processed, returns early).
-   - `Order` → `PAID`.
-   - Stock decremented atomically with `stockQuantity >= quantity`; a failure throws
-     `STOCK_CONFLICT`.
-   - Purchased rows are removed from the cart without deleting items added after checkout began.
-6. Admin fulfilment: `POST /admin/api/dispatch` accepts a Porter booking reference and moves
-   `PAID` → `SHIPPED`.
-
-Safety rules that must be preserved:
-
-- `src/lib/razorpay.ts` **refuses live keys** (`RAZORPAY_KEY_ID` must start with `rzp_test_`).
-- Webhook signatures are HMAC-SHA256 over the **raw body** with `RAZORPAY_WEBHOOK_SECRET`,
-  compared with `timingSafeEqual`.
-- Payment signatures are HMAC-SHA256 of `order_id|payment_id` with `RAZORPAY_KEY_SECRET`.
-- If Razorpay captures an amount/currency that does not match the order, the payment is recorded
-  as `PAID` and the order moves to `REFUND_REQUIRED` — **never** mark it failed and never
-  auto-refund. Refunds happen manually in the Razorpay dashboard.
-- Never log secrets, full card data, or the webhook raw body.
-
----
-
-## 5. Environment variables
-
-Copy `.env.example` → `.env.local` (or `.env`) and fill it in.
-
-| Variable | Required | Notes |
-| --- | --- | --- |
-| `DATABASE_URL` | Yes | Pooled runtime connection string |
-| `DATABASE_URL_DIRECT` | Migrations only | Direct (non-pooler) host; not needed at runtime |
-| `NEXT_PUBLIC_SITE_URL` | Yes | Canonical origin; **inlined at build time** |
-| `ADMIN_JWT_SECRET` | Yes in prod | Admin JWT signing key |
-| `CUSTOMER_JWT_SECRET` | Yes in prod | Must differ from the admin key |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Checkout | Must be `rzp_test_*` |
-| `RAZORPAY_WEBHOOK_SECRET` | Webhook | HMAC key for webhook verification |
-| `RAZORPAY_CURRENCY` | Optional | Default `INR` |
-| `CLOUDINARY_CLOUD_NAME` / `_API_KEY` / `_API_SECRET` | Uploads | Admin image uploads |
-| `DELIVERY_FEES_PAISE` | Checkout | JSON, e.g. `{"560001":4900}` (paise) |
-| `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | Seeding | Optional admin bootstrap |
-
-Generate secrets with `openssl rand -base64 48` (or equivalent). Never reuse one secret for both
-audiences.
-
-`.gitignore` already excludes `.env*` (except `.env.example`), `.vercel`, `.wrangler`,
-`.open-next`. Keep it that way.
-
----
-
-## 6. Day-to-day workflow
-
-### 6.1 First run
-
-```bash
-npm ci
-cp .env.example .env.local          # fill values; on Windows: copy .env.example .env.local
-npm run db:generate
-npm run db:deploy                   # or `db:migrate` in development
-npm run db:seed                     # destructive for catalogue content, not for orders/admins
-npm run dev
-```
-
-Storefront: `http://localhost:3000` · Admin: `http://localhost:3000/admin/login`
-
-### 6.2 Before every commit
-
-```bash
-npm run typecheck    # tsc --noEmit
-npm run lint         # eslint (flat config)
-npm test             # vitest run
-```
-
-All three are expected to pass. The suite needs **no** database, Razorpay keys or Cloudinary
-credentials; it mocks Prisma and session/cookie boundaries.
-
-### 6.3 Database changes
-
-```bash
-# 1. edit prisma/schema.prisma
-npm run db:generate
-npm run db:migrate -- --name describe_the_change   # dev: creates + applies SQL
-npm run db:deploy                                  # prod/preview: applies committed migrations
-```
-
-Rules:
-
-- Migrations must run against the **direct** host. For Neon, strip `-pooler.` from the hostname
-  (or use `DATABASE_URL_DIRECT`). The runtime keeps using the pooled `DATABASE_URL`.
-- The three existing migrations are ALTER-only (`202607300001_admin_cms_expansion`,
-  `202611140001_refund_required`, `202611190001_guest_delivery`). There is **no baseline
-  migration**, so a brand-new database is prepared with `prisma db push`, then
-  `prisma migrate resolve --applied 202611190001_guest_delivery` so future `migrate deploy`
-  works. Do not reintroduce a full-schema baseline without checking history.
-- `prisma.config.ts` loads `dotenv/config` and uses `engine: "classic"`. `dotenv` is a real
-  devDependency now; a fresh install must have it or Prisma CLI config resolution fails.
-- `npm run db:seed` recreates categories, products, offers and business settings, but preserves
-  customers, orders and admins.
-
-### 6.4 Deploying to Vercel (current target)
-
-The project is already linked (`.vercel/project.json`).
-
-```bash
-npx vercel@latest deploy --prod --skip-domain --yes
-```
-
-- Confirm the dev-only database and apply the release checks before staging. Do not promote the new build or move the dev alias until smoke tests pass.
-- Framework preset: Next.js · Node 26.x · build `npm run build` (= `next build --turbopack`).
-- Set env vars with `vercel env add <NAME> production`; they must exist **before** the build
-  because `NEXT_PUBLIC_SITE_URL` is baked in.
-- Test catalogue, PIN quotes, admin access, cart and signed payment webhooks before moving the dev alias. The app uses PostgreSQL-backed limits; see [SECURITY.md](./SECURITY.md).
-
-
----
-
-## 7. Conventions and guardrails
-
-- **Server-only modules** start with `import 'server-only'`. Keep DB, JWT and payment code out of
-  client components.
-- **Validate at the boundary** with Zod; reuse the schema for forms where possible.
-- **Money**: catalogue prices are `Decimal` rupees; Razorpay amounts and delivery fees are integer
-  **paise**. Never mix them.
-- **Order data is immutable history.** Change statuses/payments; do not rewrite order snapshots.
-- **Idempotency is a requirement**, not a nicety: duplicate webhooks, repeated verify calls and
-  double-clicks must not double-charge or double-decrement stock.
-- **Time**: store UTC; format with `Intl` for display.
-- **Errors**: map expected failures to `buildApiError(message, CODE)`; let unexpected errors
-  surface as 500s.
-- **Tests**: add/adjust suites in `tests/`; mock `@/lib/prisma` and session helpers rather than
-  hitting a database. `tests/server-only.ts` is aliased to `server-only` by Vitest.
-- **No secrets** in code, tests, commits, logs, screenshots or chat.
-
----
-
-## 8. Known state, gotchas and next steps
-
-1. **Deployment gate.** Only Vercel hosts the development preview. Main auto-deploy stays paused until the security migration and staging checks in [SECURITY.md](./SECURITY.md) are complete.
-2. **Preview data is demo data.** 32 published products are live; the 30 that had price `0` were
-   backfilled to ₹1,499 with 25 units. Two products kept their original ₹100. Replace with real
-   prices and stock before launch.
-3. **Delivery fees are mocked.** `DELIVERY_FEES_PAISE` in the preview maps a handful of PINs
-   (e.g. `560001` → `4900` paise). Everything else correctly returns "unavailable".
-4. **Preview admin password is temporary.** Credentials are in the gitignored `.env.preview`
-   (`PREVIEW_ADMIN_EMAIL` / `PREVIEW_ADMIN_PASSWORD`). That row was re-hashed at bcrypt cost 10
-   during diagnosis, while the code default is 12 — rotate it and the secrets for production.
-5. **Uncommitted changes.** At the time of writing, `package.json` and `package-lock.json` are
-   modified (adds `dotenv`). Review and commit deliberately; nothing else is dirty.
-6. **Legacy customer auth is intentionally disabled** by middleware (`410` on auth/wishlist/orders,
-   customer cookie stripped from carts). Re-enabling it needs a product decision, not just a
-   middleware edit.
-7. **`structure.txt` is not documentation** — it contains an old shell error. Ignore or delete it.
-
-### Production checklist
-
-- [ ] Create a new production PostgreSQL/Neon project; run the schema + seed there.
-- [ ] Rotate `ADMIN_JWT_SECRET`, `CUSTOMER_JWT_SECRET`, Razorpay keys and webhook secret.
-- [ ] Replace Razorpay test keys only through the explicit test-mode guard change.
-- [ ] Set real `DELIVERY_FEES_PAISE` and real catalogue prices/stock.
-- [ ] Set `NEXT_PUBLIC_SITE_URL` to the production domain and redeploy (build-time inlining).
-- [ ] Add distributed rate limiting on whichever host serves production.
-- [ ] Configure the Razorpay webhook URL to `/api/webhooks/razorpay` and verify signatures.
-- [ ] Back up orders before any destructive migration.
-
----
-
-## 9. Command cheat sheet
-
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Dev server |
-| `npm run build` | Production build (Turbopack) |
-| `npm start` | Serve the production build |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm run lint` | ESLint |
-| `npm test` | Vitest once (`245` tests) |
-| `npm run test:watch` | Vitest watch |
-| `npm run test:coverage` | Coverage report |
-| `npm run db:generate` | Prisma client generation |
-| `npm run db:push` | Push schema without a migration |
-| `npm run db:migrate` | Create + apply a dev migration |
-| `npm run db:deploy` | Apply committed migrations |
-| `npm run db:seed` | Seed catalogue + optional admin |
-| `npx tsx scripts/import-assets.ts` | Import `/assets` images into the catalogue (needs Cloudinary + DB) |
-| `npx vercel@latest deploy --prod --skip-domain --yes` | Stage a new dev deployment without changing aliases |
-
-Windows note: use `npm.cmd` / `npx.cmd` in PowerShell 5.1, and prefer the local
-`node_modules\.bin\*` wrappers over `npx` for long-running CLIs.
+| f2f9634 | Storefront and admin/checkout updates; Prisma generation before build |
+| 51e24eb | Authentication/checkout/upload hardening and security runbook |
+| 3ee7ba2 | Retired Cloudflare deployment tooling |
+| b5d5f3b | Fixed native form Origin handling while retaining same-origin enforcement |
+| 4668f38 | Added success/error feedback to admin settings |
+| 9b088a8 | Made demo recovery and credential-change UI visible but disabled |
+| 17274a8 | Made /admin a direct sign-in entry on the opted-in public demo host only |
+
+As of the latest code release, typecheck, lint, 252 tests and a Vercel build passed. The public demo's /admin entry, password sign-in and signed-out boundary were verified; the private dev URL still requires Vercel authentication. If reporting a later state, check current aliases and tests rather than treating this snapshot as permanent.
