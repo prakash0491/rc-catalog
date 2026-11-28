@@ -12,7 +12,12 @@ const nextConfig: NextConfig = {
         { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
       ] },
       ...['/admin/:path*', '/api/admin/:path*', '/garage-access/:path*', '/confirmation/:path*', '/cart', '/checkout', '/api/cart/:path*', '/api/checkout/:path*'].map(source => ({
-        source, headers: [{ key: 'Cache-Control', value: 'private, no-store' }, { key: 'Referrer-Policy', value: 'no-referrer' }],
+        source, headers: [
+          { key: 'Cache-Control', value: 'private, no-store' },
+          // Native form POSTs send Origin: null under no-referrer. Preserve the
+          // origin on same-origin requests without sending a referrer off-site.
+          { key: 'Referrer-Policy', value: source === '/garage-access/:path*' || source === '/confirmation/:path*' ? 'no-referrer' : 'same-origin' },
+        ],
       })),
     ];
   },

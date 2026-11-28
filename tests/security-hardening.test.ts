@@ -7,11 +7,29 @@ import { signAdminSession } from '@/lib/auth/jwt';
 import { readBoundedJson, RequestBodyTooLarge } from '@/lib/security/body';
 import { consumeRateLimit } from '@/lib/security/rate-limit';
 import { validateImageFile } from '@/lib/cloudinary';
+import { isSameOriginMutation } from '@/lib/security/request';
+import nextConfig from '../next.config';
 
 beforeEach(() => vi.resetAllMocks());
 afterEach(() => vi.unstubAllEnvs());
 
 describe('security boundaries', () => {
+  it('preserves native same-origin form submissions without exposing the private entrance URL', async () => {
+    const rules = await nextConfig.headers!();
+    const policy = (source: string) => rules.find(rule => rule.source === source)?.headers.find(header => header.key === 'Referrer-Policy')?.value;
+    expect(policy('/admin/:path*')).toBe('same-origin');
+    expect(policy('/cart')).toBe('same-origin');
+    expect(policy('/checkout')).toBe('same-origin');
+    expect(policy('/garage-access/:path*')).toBe('no-referrer');
+    expect(policy('/confirmation/:path*')).toBe('no-referrer');
+
+    const request = (origin: string, site: string) => new Request('https://dev.example.test/admin/api/login', {
+      method: 'POST', headers: { origin, 'sec-fetch-site': site },
+    });
+    expect(isSameOriginMutation(request('https://dev.example.test', 'same-origin'))).toBe(true);
+    expect(isSameOriginMutation(request('null', 'same-origin'))).toBe(false);
+    expect(isSameOriginMutation(request('https://other.example.test', 'same-site'))).toBe(false);
+  });
   it('accepts only the current version for an existing administrator', async () => {
     const admin = { id: 'admin', email: 'admin@example.test', name: null, sessionVersion: 1 };
     const token = await signAdminSession(admin);
